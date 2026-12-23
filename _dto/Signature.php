@@ -5,10 +5,9 @@ declare(strict_types=1);
 namespace ZanHosting\ZanKms\_dto;
 
 /**
- * A signature ZanKMS made, the key version that made it, and that
- * version's algorithm as the standard names it (Ed25519, ML-DSA-44,
- * ML-DSA-65 or ML-DSA-87): a rotation can move a key to another
- * algorithm, so a verifier needs to know which one this signature is.
+ * Signature returned by ZanKMS along with the signing key version and its
+ * standard algorithm name (Ed25519, ML-DSA-44, ML-DSA-65, or ML-DSA-87).
+ * Key rotation can switch algorithms, so verifiers need this field.
  */
 final readonly class Signature
 {

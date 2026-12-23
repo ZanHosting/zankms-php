@@ -7,8 +7,8 @@ namespace ZanHosting\ZanKms\_dto;
 use ZanHosting\ZanKms\_enum\Cipher;
 
 /**
- * Plaintexts that share one data key, such as one row's encrypted
- * columns, with the context bound to each of them.
+ * Plaintext values sharing a single data key (such as one database row's
+ * encrypted columns) and the associated context bound to each value.
  */
 final readonly class PlaintextEnvelope
 {
@@ -22,12 +22,14 @@ final readonly class PlaintextEnvelope
     ) {}
 
     /**
-     * A new row: a new data key is made for this cipher, under the ZanKMS
-     * key named, or the organization's default key.
+     * Creates an envelope for a new row: generates a fresh data key for the
+     * chosen cipher under `$keyId` (or the organization's default key).
      *
      * @param array<string, string> $plaintexts
-     * @param string|null $context What each value is bound to, such as the
-     *     row it is stored in. A value stored without a context can be moved to another row and still decrypts there, so a caller names the context it binds to, and writes `null` only where it has none.
+     * @param string|null $context Associated context each value is bound to (for
+     *     example, its row identifier). Values encrypted without a context can be
+     *     transplanted to another row and still decrypt, so pass `null` only when
+     *     no context applies.
      */
     public static function forNewRow(
         array $plaintexts,
@@ -45,12 +47,14 @@ final readonly class PlaintextEnvelope
     }
 
     /**
-     * An existing row: its own data key and cipher, with only the
-     * plaintexts that changed.
+     * Creates an envelope for updating an existing row using its stored data
+     * key and cipher, containing only the plaintexts that changed.
      *
      * @param array<string, string> $plaintexts
-     * @param string|null $context What each value is bound to, such as the
-     *     row it is stored in. A value stored without a context can be moved to another row and still decrypts there, so a caller names the context it binds to, and writes `null` only where it has none.
+     * @param string|null $context Associated context each value is bound to (for
+     *     example, its row identifier). Values encrypted without a context can be
+     *     transplanted to another row and still decrypt, so pass `null` only when
+     *     no context applies.
      */
     public static function forExistingRow(
         array $plaintexts,

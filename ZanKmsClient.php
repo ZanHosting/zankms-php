@@ -49,34 +49,32 @@ use const CURLOPT_CONNECTTIMEOUT;
 use const CURLOPT_TIMEOUT;
 
 /**
- * ZanKMS's PHP client. Data is encrypted where it is: ZanKMS only makes
- * and opens data keys, so a plaintext never leaves the caller and its
- * size is not limited by the API. encrypt() and decrypt() handle one
- * value as one ciphertext blob; encryptMany() and decryptMany() handle
- * envelopes, many values under each data key, with one call to ZanKMS
- * for all of them. generateDataKey() and openDataKey() hand a caller a
- * data key itself, for data it encrypts in a form of its own. sign() and publicKeys() use an organization's signing
- * keys.
+ * PHP client for ZanKMS. Data is encrypted locally: ZanKMS only generates
+ * and unwraps data keys, so plaintext never leaves the caller and payload size
+ * is not limited by the API. `encrypt()` and `decrypt()` handle a single value
+ * blob; `encryptMany()` and `decryptMany()` batch envelopes (multiple values
+ * per data key) into one API call. `generateDataKey()` and `openDataKey()`
+ * return raw data keys for custom encryption formats. `sign()` and
+ * `publicKeys()` use an organization's signing keys.
  */
 final readonly class ZanKmsClient
 {
-    /** encrypt() gives values up to this size AES-256-GCM, for its small overhead, and larger ones AEGIS-256, for its speed. */
+    /** `encrypt()` defaults to AES-256-GCM up to this size for lower overhead, and AEGIS-256 above it for speed. */
     private const int SMALL_VALUE_BYTES = 1024;
 
-    /** The most requests the API takes in one call. */
+    /** Maximum number of requests accepted in a single API call. */
     private const int MAX_REQUESTS = 100;
 
     /**
-     * How deeply an answer nests, as JSON decoding counts it: public_key's
-     * is deepest, the answer, its results, one result, its public keys,
-     * one key, and the key's values.
+     * Maximum JSON nesting depth for API responses (`public_key` nests
+     * deepest: response -> results -> result -> public_keys -> key -> fields).
      */
     private const int ANSWER_DEPTH = 6;
 
-    /** encrypt()'s one value, by the name an envelope gives it. */
+    /** Field name used when wrapping `encrypt()`'s single value in an envelope. */
     private const string VALUE = 'value';
 
-    /** The wire names the ZanKMS API declares. */
+    /** Wire field names defined by the ZanKMS API. */
     private const string REQUESTS = 'requests';
     private const string RESULTS = 'results';
     private const string STATUS = 'status';
@@ -97,21 +95,20 @@ final readonly class ZanKmsClient
     private const string ERROR = 'error';
     private const string NOT_WELL_FORMED = 'an answer that was not well formed';
 
-    /** One connection for every call this client makes. */
+    /** Shared cURL handle reused across requests from this client. */
     private ZanCurl $curl;
 
     /**
-     * @param AccessTokenSource $tokens Where each call's bearer credential
-     *     comes from: an access token for ZanKMS's API, kept fresh, or a
-     *     static key.
-     * @param DataKeyCache|null $cache Where opened and new data keys are
-     *     kept, so values read again need no call; none keeps nothing.
+     * @param AccessTokenSource $tokens Source of bearer credentials for each
+     *     call (a refreshed access token for ZanKMS or a static API key).
+     * @param DataKeyCache|null $cache Optional in-memory cache for generated
+     *     and unwrapped data keys; null keeps none.
      */
     public function __construct(
         private string $endpoint,
         private AccessTokenSource $tokens,
         private ?DataKeyCache $cache = null,
-        /** Whether the addresses it reaches (the issuer, the endpoint) must be public: true unless you pass false, for an issuer or endpoint of your own at an internal address. */ private bool $publicAddressesOnly = true,
+        /** Require public destination addresses (default true). Pass `publicAddressesOnly: false` by name for an issuer or endpoint of your own at an internal address. */ private bool $publicAddressesOnly = true,
     ) {
         if (!str_starts_with(strtolower($this->endpoint), 'https://')) {
             throw new InvalidArgumentException(
@@ -121,7 +118,7 @@ final readonly class ZanKmsClient
         $this->curl = new ZanCurl();
     }
 
-    /** Unavailable, with why. */
+    /** Builds an UNAVAILABLE KmsFailure with the given cause string. */
     private function unavailable(string $cause): KmsFailure
     {
         return new KmsFailure(
@@ -131,14 +128,15 @@ final readonly class ZanKmsClient
     }
 
     /**
-     * One value as one ciphertext blob: [data cipher 2][encrypted data
-     * key][nonce][ciphertext and tag]. With no cipher given, values up to
-     * 1 KB take AES-256-GCM and larger ones AEGIS-256; each value has its
-     * own data key, so one key never serves two ciphers.
+     * Encrypts a single value into `[data cipher (2)][encrypted data key][nonce][ciphertext + tag]`.
+     * When `$cipher` is omitted, values up to 1 KiB use AES-256-GCM and larger
+     * ones use AEGIS-256. Each value gets its own data key so one key is never
+     * reused across ciphers.
      *
-     * @param string|null $context What the value is bound to, such as the
-     *     row and column it is stored in, which it only decrypts under.
-     *     A value stored without a context can be moved to another row and still decrypts there, so a caller names the context it binds to, and writes `null` only where it has none.
+     * @param string|null $context Associated context this value is bound to
+     *     (for example, row and column name). Values encrypted without a context
+     *     can be moved to another row and still decrypt, so pass `null` only
+     *     when no context applies.
      *
      * @throws ZanKmsException
      */
@@ -174,9 +172,8 @@ final readonly class ZanKmsClient
     }
 
     /**
-     * @param string|null $context What the value was bound to when it was
-     *     encrypted. Named by the caller, so a missing context is a choice
-     *     that shows in the code, not a default.
+     * @param string|null $context Associated context used during encryption.
+     *     Required explicitly so omitting context is visible at the call site.
      *
      * @throws ZanKmsException
      */
@@ -223,13 +220,11 @@ final readonly class ZanKmsClient
     }
 
     /**
-     * A message signed by the version named, or the key's active version,
-     * with the version that signed and its algorithm. With
-     * `$expectedAlgorithm` (Ed25519, ML-DSA-44, ML-DSA-65 or ML-DSA-87, as
-     * PublicKey::$algorithm names them), ZanKMS signs only when that
-     * version has that algorithm, and the failure is WRONG_ALGORITHM
-     * otherwise: for a program whose verifiers handle one algorithm, after
-     * a rotation may have moved the key to another.
+     * Signs `$message` with the specified key version (or the active version),
+     * returning the signature, version ID, and algorithm. When
+     * `$expectedAlgorithm` is set (Ed25519, ML-DSA-44, ML-DSA-65, or ML-DSA-87),
+     * signing fails with WRONG_ALGORITHM if the version uses a different
+     * algorithm—protecting verifiers that expect one algorithm after key rotation.
      *
      * @throws ZanKmsException
      */
@@ -257,7 +252,7 @@ final readonly class ZanKmsClient
                 cause: self::NOT_WELL_FORMED,
             );
         }
-        // A ZanKMS from before the expected algorithm ignores it, so the answer is held to it here too.
+        // Older ZanKMS servers ignore expected algorithm, so enforce it on the response too.
         $unexpected =
             $expectedAlgorithm !== null
             && $algorithm !== $expectedAlgorithm;
@@ -272,11 +267,10 @@ final readonly class ZanKmsClient
     }
 
     /**
-     * The 32-byte shared secret of an ML-KEM-1024 ciphertext (1,568 bytes,
-     * which a sender made with the key's public key), decapsulated by the
-     * version named or the key's active one, with the version that did it.
-     * A ciphertext that was changed, or made for another key, gives another
-     * secret and no failure (FIPS 203's implicit rejection).
+     * Decapsulates the 32-byte shared secret from a 1,568-byte ML-KEM-1024
+     * ciphertext using the specified key version (or the active version).
+     * Tampered or mismatched ciphertexts return a pseudorandom secret without
+     * an error (FIPS 203 implicit rejection).
      *
      * @throws ZanKmsException
      */
@@ -411,20 +405,17 @@ final readonly class ZanKmsClient
     }
 
     /**
-     * A new data key for this cipher, under the ZanKMS key named or the
-     * organization's default key, with its encrypted form: for data the
-     * caller encrypts itself in a form of its own, such as a file in
-     * chunks, under one key it keeps encrypted and opens again with
-     * openDataKey(). One generate_data_key call; the key is kept in the
-     * cache. Why ZanKMS made none, otherwise.
+     * Generates a new data key for `$cipher` under `$keyId` (or the
+     * organization's default key), returning both the plaintext key and its
+     * encrypted form for custom formats such as chunked files. Stores the key
+     * in the cache. Returns a KmsFailure if ZanKMS refuses or can't be reached.
      */
     public function generateDataKey(
         Cipher $cipher,
         ?string $keyId = null,
     ): DataKey|KmsFailure {
         [$dataKey, $encryptedDataKey] = $this->generateDataKeys(envelopes: [
-            // Only a data key is made here; nothing is encrypted, so there
-            // is no value to bind to a context.
+            // Only generating a data key here; there is no plaintext value to bind to a context.
             PlaintextEnvelope::forNewRow(
                 plaintexts: [],
                 context: null,
@@ -445,9 +436,9 @@ final readonly class ZanKmsClient
     }
 
     /**
-     * The data key an encrypted data key holds (generateDataKey()): from
-     * the cache, or opened by one decrypt call and kept there. Why ZanKMS
-     * did not open it, otherwise.
+     * Unwraps an encrypted data key from `generateDataKey()`, returning it
+     * from the cache or fetching it via one `decrypt` call (and caching it).
+     * Returns a KmsFailure if ZanKMS refuses or can't be reached.
      */
     public function openDataKey(string $encryptedDataKey): string|KmsFailure
     {
@@ -457,12 +448,10 @@ final readonly class ZanKmsClient
     }
 
     /**
-     * Each envelope's plaintexts encrypted under its data key: new rows'
-     * keys made in one generate_data_key call, existing rows' keys opened
-     * in one decrypt call (or found in the cache), every value then
-     * encrypted here. An existing row whose key ZanKMS refuses, or whose
-     * key does not fit its cipher, comes back as a KmsFailure in its
-     * place.
+     * Encrypts each envelope's plaintexts locally under its data key: new-row
+     * keys are generated in one `generate_data_key` batch call, and existing-row
+     * keys are unwrapped in one `decrypt` batch call (or read from the cache).
+     * Envelopes whose key is refused or mismatched return a KmsFailure.
      *
      * @param list<PlaintextEnvelope> $envelopes
      *
@@ -516,11 +505,9 @@ final readonly class ZanKmsClient
     }
 
     /**
-     * Each envelope's ciphertexts decrypted: every data key opened in one
-     * decrypt call (or found in the cache), every value then decrypted
-     * here. An envelope whose key ZanKMS refuses, or with a value that
-     * does not open under its key and context, comes back as an
-     * KmsFailure in its place.
+     * Decrypts each envelope's ciphertexts locally after unwrapping all data
+     * keys in one `decrypt` batch call (or reading from the cache). Envelopes
+     * whose key is refused or whose values fail authentication return a KmsFailure.
      *
      * @param list<CiphertextEnvelope> $envelopes
      *
@@ -580,7 +567,7 @@ final readonly class ZanKmsClient
     {
         $requests = [];
         foreach ($envelopes as $index => $envelope) {
-            // Left out, key_id means the organization's default key.
+            // Omitting key_id instructs ZanKMS to use the organization's default key.
             $requests[$index] = $envelope->keyId === null
                 ? [
                     self::LENGTH => $envelope->cipher->keyLength(),
@@ -613,8 +600,8 @@ final readonly class ZanKmsClient
     }
 
     /**
-     * The data keys these encrypted data keys hold, by the index given:
-     * from the cache, or opened in one decrypt call, each once.
+     * Unwraps encrypted data keys (deduplicated), keyed by original index,
+     * reading from the cache first and fetching misses in one `decrypt` call.
      *
      * @param array<int, string> $encryptedDataKeys
      *
@@ -694,11 +681,9 @@ final readonly class ZanKmsClient
     }
 
     /**
-     * One call: the requests as JSON, and the answer's results, one per
-     * request, or why the call failed: a 401 as unauthorized, another
-     * refusal of the call as sent, such as a 400 or a 413, as an invalid
-     * request, and a 429 (too many API items for the organization's plan), a 5xx or
-     * no answer as unavailable, which asking again later may pass.
+     * Sends a JSON batch request and returns one result per item, or a
+     * KmsFailure: 401 maps to UNAUTHORIZED, other 4xx errors (except 429) map
+     * to INVALID_REQUEST, and 429/5xx/network errors map to retryable UNAVAILABLE.
      *
      * @param list<array<string, string|int|null>> $requests
      *
@@ -737,7 +722,7 @@ final readonly class ZanKmsClient
             }
             return new KmsFailure(failure: CryptoFailure::UNAUTHORIZED);
         }
-        // A 429 refuses the call for its organization's rate or allowance, not for how it was sent: like an outage, it passes once the limit's window does.
+        // 429 indicates rate or quota exhaustion rather than a bad request, so treat it as retryable.
         $refusedAsSent = $status >= 400 && $status < 500 && $status !== 429;
         if ($refusedAsSent) {
             return new KmsFailure(failure: CryptoFailure::INVALID_REQUEST);

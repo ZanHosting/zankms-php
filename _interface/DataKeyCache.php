@@ -7,11 +7,10 @@ namespace ZanHosting\ZanKms\_interface;
 use SensitiveParameter;
 
 /**
- * Where a client keeps the data keys it has opened or made, by their
- * encrypted form, so reading the same values again needs no call to
- * ZanKMS. How long is the caller's choice. Keep them in memory only: never
- * on disk, and never in a cache that another account can write to or read,
- * since a data key opens everything sealed under it.
+ * In-memory cache mapping encrypted data keys to their decrypted plaintext
+ * keys so repeated reads avoid extra ZanKMS calls. Store keys in memory only:
+ * never write them to disk or share the cache with another account, because a
+ * data key decrypts everything encrypted under it.
  */
 interface DataKeyCache
 {

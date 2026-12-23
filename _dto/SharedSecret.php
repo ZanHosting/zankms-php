@@ -6,7 +6,7 @@ namespace ZanHosting\ZanKms\_dto;
 
 use SensitiveParameter;
 
-/** The 32-byte secret ZanKMS decapsulated from an ML-KEM-1024 ciphertext, and the key version that decapsulated it. */
+/** 32-byte shared secret decapsulated from an ML-KEM-1024 ciphertext and the key version used. */
 final readonly class SharedSecret
 {
     public function __construct(

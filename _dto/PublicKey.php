@@ -5,10 +5,9 @@ declare(strict_types=1);
 namespace ZanHosting\ZanKms\_dto;
 
 /**
- * One enabled version of a signing or ML-KEM-1024 key: its public key as
- * PEM, its algorithm as the standard names it (Ed25519, ML-DSA-44,
- * ML-DSA-65, ML-DSA-87 or ML-KEM-1024), and whether requests that name no
- * version use it.
+ * Enabled version of a signing or ML-KEM-1024 key: its PEM-encoded public key,
+ * standard algorithm name (Ed25519, ML-DSA-44, ML-DSA-65, ML-DSA-87, or
+ * ML-KEM-1024), and whether it is the active version used when none is specified.
  */
 final readonly class PublicKey
 {

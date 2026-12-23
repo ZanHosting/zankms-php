@@ -7,9 +7,9 @@ namespace ZanHosting\ZanKms\_dto;
 use SensitiveParameter;
 
 /**
- * A data key ZanKMS made: the key itself, for the caller to encrypt with
- * where its data is and never to keep, and its encrypted form, which the
- * caller keeps and gives back to openDataKey() for the key.
+ * Data key returned by ZanKMS: the plaintext key for local encryption (never
+ * persist it) and its encrypted form (store this and pass it back to
+ * openDataKey()).
  */
 final readonly class DataKey
 {
@@ -18,7 +18,7 @@ final readonly class DataKey
         public string $encryptedDataKey,
     ) {}
 
-    /** Never let a data key reach a log or a dump. */
+    /** Prevent the plaintext data key from leaking into logs or var_dump output. */
     public function __debugInfo(): array
     {
         return ['encryptedDataKey' => $this->encryptedDataKey];

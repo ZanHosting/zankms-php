@@ -6,16 +6,16 @@ namespace ZanHosting\ZanKms\_dto;
 
 use ZanHosting\ZanKms\_enum\CryptoFailure;
 
-/** Why one request got no result from ZanKMS: no data key, no result, or values that did not open. */
+/** Reason a single request returned no result from ZanKMS. */
 final readonly class KmsFailure
 {
-    /** @param string|null $cause For unavailable, which of its causes it was: no machine token, no answer (with curl's error), 429, a 5xx status, or an answer that was not well formed. */
+    /** @param string|null $cause For `unavailable`, the specific cause: missing machine token, transport/cURL error, HTTP 429, HTTP 5xx, or malformed response. */
     public function __construct(
         public CryptoFailure $failure,
         public ?string $cause = null,
     ) {}
 
-    /** The failure as a log row says it: its name, and its cause when it has one. */
+    /** Formats the failure and optional cause for logging. */
     public function describe(): string
     {
         return $this->cause === null

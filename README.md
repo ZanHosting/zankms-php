@@ -36,11 +36,11 @@ $plaintext = $kms->decrypt(
 
 A `context` binds each encrypted value to its storage location (such as its table, row, and column), so it decrypts only under that same context. Without a context, a ciphertext copied from one database row could be decrypted in another. For that reason, `encrypt()`, `decrypt()`, `PlaintextEnvelope::forNewRow()`, and `forExistingRow()` don't default the context: pass one whenever a value belongs to a specific record, and pass `null` explicitly only when it doesn't.
 
-By default, `ZanKmsClient` sets `publicAddressesOnly` to `true`, requiring `endpoint` to be a public HTTPS address on port 443 resolved by DNS with no proxy. Pass `publicAddressesOnly: false` by name only if you are connecting to your own ZanKMS instance at an internal address.
+By default, `ZanKmsClient` sets `publicAddressesOnly` to `true`, requiring `endpoint` to be a public HTTPS address on port 443 resolved by DNS with no proxy. Explicitly pass `publicAddressesOnly: false` only if you are connecting to your own ZanKMS instance at an internal address.
 
 Keep any optional `DataKeyCache` in memory only; never write opened data keys to disk or to a cache that another account can write to.
 
-### Getting the access token
+### Providing access tokens
 
 `ZanKmsClient` authenticates requests to ZanKMS with a bearer credential from an `AccessTokenSource` (from `zanhosting/zancurl`): any class implementing `accessToken(): ?string` that returns the token to send, or `null` when no token is available. If you use a static key, implement a class that returns that key. To use short-lived ZanAuth access tokens that refresh automatically, wrap ZanAuth's PHP SDK (`composer require zanhosting/zanauth`) in a small adapter:
 
@@ -60,7 +60,7 @@ final readonly class ZanKmsTokens implements AccessTokenSource
         try {
             return $this->zanAuth->machine->token(resource: $this->audience)->token;
         } catch (\ZanAuth\ZanAuthError) {
-            return null; // ZanKmsClient then reports that it has no machine token
+            return null; // ZanKmsClient will report a missing machine token
         }
     }
 }
@@ -78,7 +78,7 @@ $kms = new ZanKmsClient(
 );
 ```
 
-The issuer, audience (ZanKMS's API audience, shown on that app's page in ZanAuth), and client ID and secret come from the service you created in ZanAuth for your program and assigned a role in ZanKMS's API (see [the Machines guide](https://zanauth.com/docs/guides/machines)). Read these values from the environment or your secret store rather than hardcoding them. Because the SDK caches the token until shortly before it expires, calling `accessToken()` on every request is safe. In a program that handles one request per process, pass the SDK a file cache or shared cache so it doesn't request a new token from ZanAuth on every request.
+The issuer, audience (ZanKMS's API audience, shown on that app's page in ZanAuth), and client ID and secret come from the service you created in ZanAuth for your application and assigned a role in ZanKMS's API (see [the Machines guide](https://zanauth.com/docs/guides/machines)). Read these values from the environment or your secret store rather than hardcoding them. Because the SDK caches the token until shortly before it expires, calling `accessToken()` on every request is safe. PHP web apps normally keep nothing in memory between requests, so pass the SDK a persistent cache, such as its `\ZanAuth\FileCache`, to reuse tokens across requests.
 
 ### Encrypting and decrypting batched envelopes
 

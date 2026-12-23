@@ -1,6 +1,6 @@
 {
   "name": "zanhosting/zankms",
-  "description": "PHP client for the ZanKMS key-management API, with local libsodium AEAD encryption.",
+  "description": "PHP client for the ZanKMS key-management API with local libsodium AEAD encryption.",
   "homepage": "https://zanhosting.com/",
   "type": "library",
   "license": "Apache-2.0",

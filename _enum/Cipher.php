@@ -23,9 +23,8 @@ use const SODIUM_CRYPTO_AEAD_AES256GCM_ABYTES;
 use const SODIUM_CRYPTO_AEAD_AES256GCM_NPUBBYTES;
 
 /**
- * A cipher, by the value ZanKMS's ciphertext blob and every stored
- * record carry: the one a ZanKMS key wraps with, or the one a data key
- * encrypts with where the data is. All three run through Sodium.
+ * AEAD cipher identifiers stored in ZanKMS ciphertext blobs and database
+ * records. All three ciphers run through libsodium.
  */
 enum Cipher: int
 {
@@ -33,7 +32,7 @@ enum Cipher: int
     case AEGIS_128L = 2;
     case AEGIS_256 = 3;
 
-    /** ZanKMS's ciphertext blob starts with its key version's ID (8 bytes), cipher (2) and context_used (1). */
+    /** Blob header layout: 8-byte key version ID, 2-byte cipher ID, and 1-byte context_used flag. */
     public const int BLOB_HEADER_BYTES = 11;
 
     /** @return positive-int */
@@ -65,7 +64,7 @@ enum Cipher: int
         };
     }
 
-    /** What a ciphertext blob adds to its plaintext under this cipher: its header, nonce and check. */
+    /** Overhead added to the plaintext in a ciphertext blob (header + nonce + auth tag). */
     public function blobOverhead(): int
     {
         return self::BLOB_HEADER_BYTES
@@ -73,14 +72,14 @@ enum Cipher: int
             + $this->tagLength();
     }
 
-    /** Whether this machine runs it: Sodium's AES-256-GCM needs AES instructions. */
+    /** Returns true if this host supports the cipher (libsodium AES-256-GCM requires hardware AES). */
     public function isAvailable(): bool
     {
         return $this !== self::AES_256_GCM
             || sodium_crypto_aead_aes256gcm_is_available();
     }
 
-    /** The plaintext encrypted, followed by its tag; the nonce is the caller's. */
+    /** Encrypts `$plaintext` with the caller-supplied nonce and returns ciphertext followed by the auth tag. */
     public function encrypt(
         #[SensitiveParameter] string $plaintext,
         string $associatedData,
@@ -109,7 +108,7 @@ enum Cipher: int
         };
     }
 
-    /** The plaintext, or null when the ciphertext, its tag or the associated data do not match. */
+    /** Decrypts and authenticates `$ciphertext`, returning null if the tag or associated data fails. */
     public function decrypt(
         string $ciphertext,
         string $associatedData,
@@ -140,9 +139,9 @@ enum Cipher: int
     }
 
     /**
-     * One value encrypted where the data is, under a data key of this
-     * cipher: a random nonce, then the ciphertext and its tag. A data key
-     * encrypts a handful of values, so a random nonce never repeats.
+     * Encrypts a single value locally using a data key and a random nonce,
+     * returning `nonce || ciphertext || tag`. Each data key encrypts only a
+     * small number of values so random nonces do not collide.
      */
     public function encryptValue(
         #[SensitiveParameter] string $plaintext,
@@ -159,7 +158,7 @@ enum Cipher: int
             );
     }
 
-    /** A value encryptValue() made, or null when it does not open under this key and context. */
+    /** Decrypts a value produced by encryptValue(), or returns null if authentication fails. */
     public function decryptValue(
         string $ciphertext,
         #[SensitiveParameter] string $dataKey,

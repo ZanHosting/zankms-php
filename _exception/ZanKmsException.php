@@ -7,10 +7,10 @@ namespace ZanHosting\ZanKms\_exception;
 use RuntimeException;
 use ZanHosting\ZanKms\_enum\CryptoFailure;
 
-/** A one-value call ZanKMS gave no result for, and why. */
+/** Exception thrown when a single-value ZanKMS call fails. */
 final class ZanKmsException extends RuntimeException
 {
-    /** @param string|null $cause For unavailable, which of its causes it was: no machine token, no answer (with curl's error), 429, a 5xx status, or an answer that was not well formed. */
+    /** @param string|null $cause For `unavailable`, the specific cause: missing machine token, transport/cURL error, HTTP 429, HTTP 5xx, or malformed response. */
     public function __construct(
         public readonly CryptoFailure $failure,
         public readonly ?string $cause = null,

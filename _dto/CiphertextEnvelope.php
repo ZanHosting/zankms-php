@@ -6,7 +6,7 @@ namespace ZanHosting\ZanKms\_dto;
 
 use ZanHosting\ZanKms\_enum\Cipher;
 
-/** Ciphertexts under one data key, with that key as stored and its cipher. */
+/** Ciphertexts sharing one data key, paired with the encrypted data key and cipher. */
 final readonly class CiphertextEnvelope
 {
     /** @param array<string, string> $ciphertexts Name => ciphertext. */
