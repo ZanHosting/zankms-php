@@ -39,9 +39,11 @@ use function is_bool;
 use function is_int;
 use function is_string;
 use function pack;
+use function preg_match;
 use function rtrim;
 use function str_starts_with;
 use function strlen;
+use function strrpos;
 use function strtolower;
 use function substr;
 use function unpack;
@@ -733,7 +735,8 @@ final readonly class ZanKmsClient
                     $status === 0 => $response->timedOut
                         ? "no answer, timed out: {$response->errorMessage}"
                         : "no answer: {$response->errorMessage}",
-                    $status === 429 => '429, the organization\'s limit for now',
+                    // Who refused: the router's limit (rate_limited) or the organization's plan (api_usage_limit_reached, decapsulation_limit_reached).
+                    $status === 429 => '429 ' . self::problemCode(body: $response->body),
                     default => "status {$status}",
                 },
             );
@@ -750,6 +753,30 @@ final readonly class ZanKmsClient
         return $wellFormed
             ? $results
             : $this->unavailable(cause: self::NOT_WELL_FORMED);
+    }
+
+    /**
+     * The code a problem answer names, the last part of its `type`
+     * (rate_limited, api_usage_limit_reached), for the log; "with no
+     * code" when it names none a log may hold.
+     */
+    private static function problemCode(string $body): string
+    {
+        $type =
+            ZanUtils::decodeJsonArray(
+                json: $body,
+                depth: self::ANSWER_DEPTH,
+            )['type'] ?? null;
+        if (!is_string(value: $type)) {
+            return 'with no code';
+        }
+        $slash = strrpos(haystack: $type, needle: '/');
+        $code = $slash === false
+            ? $type
+            : substr(string: $type, offset: $slash + 1);
+        return preg_match(pattern: '/^[a-z0-9_]{1,64}$/', subject: $code) === 1
+            ? $code
+            : 'with no code';
     }
 
     /**
