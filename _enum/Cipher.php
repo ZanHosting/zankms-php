@@ -25,6 +25,9 @@ use const SODIUM_CRYPTO_AEAD_AES256GCM_NPUBBYTES;
 /**
  * AEAD cipher identifiers stored in ZanKMS ciphertext blobs and database
  * records. All three ciphers run through libsodium.
+ *
+ * Cases can be added in any version, so a `match` over them needs a
+ * `default`.
  */
 enum Cipher: int
 {
@@ -32,7 +35,11 @@ enum Cipher: int
     case AEGIS_128L = 2;
     case AEGIS_256 = 3;
 
-    /** Blob header layout: 8-byte key version ID, 2-byte cipher ID, and 1-byte context_used flag. */
+    /**
+     * Blob header layout: 8-byte key version ID, 2-byte cipher ID, and 1-byte context_used flag.
+     *
+     * @internal
+     */
     public const int BLOB_HEADER_BYTES = 11;
 
     /** @return positive-int */

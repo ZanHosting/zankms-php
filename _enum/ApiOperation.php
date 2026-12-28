@@ -4,7 +4,11 @@ declare(strict_types=1);
 
 namespace ZanHosting\ZanKms\_enum;
 
-/** Versioned API operation route segments (kept here so this package has no framework runtime dependencies). */
+/**
+ * Versioned API operation route segments (kept here so this package has no framework runtime dependencies).
+ *
+ * @internal
+ */
 enum ApiOperation: string
 {
     case ENCRYPT = 'encrypt';

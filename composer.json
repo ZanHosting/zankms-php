@@ -15,19 +15,16 @@
     "ext-ctype": "*",
     "ext-curl": "*",
     "ext-sodium": "*",
-    "zanhosting/zancurl": "^0.1",
-    "zanhosting/zanutils": "^0.1"
+    "zanhosting/zancurl": "self.version",
+    "zanhosting/zanutils": "self.version"
   },
   "autoload": {
     "psr-4": {
       "ZanHosting\\ZanKms\\": ""
     }
   },
-  "extra": {
-    "branch-alias": {
-      "dev-main": "0.1.x-dev"
-    }
-  },
+  "minimum-stability": "dev",
+  "prefer-stable": true,
   "config": {
     "sort-packages": true
   }

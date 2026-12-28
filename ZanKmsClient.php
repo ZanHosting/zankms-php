@@ -20,7 +20,7 @@ use ZanHosting\ZanKms\_dto\Signature;
 use ZanHosting\ZanKms\_enum\ApiOperation;
 use ZanHosting\ZanKms\_enum\ApiVersion;
 use ZanHosting\ZanKms\_enum\Cipher;
-use ZanHosting\ZanKms\_enum\CryptoFailure;
+use ZanHosting\ZanKms\_enum\KmsFailureReason;
 use ZanHosting\ZanKms\_exception\ZanKmsException;
 use ZanHosting\ZanKms\_interface\DataKeyCache;
 use ZanHosting\ZanUtils\ZanUtils;
@@ -34,6 +34,7 @@ use function base64_decode;
 use function base64_encode;
 use function count;
 use function ctype_digit;
+use function implode;
 use function is_array;
 use function is_bool;
 use function is_int;
@@ -52,7 +53,7 @@ use const CURLOPT_TIMEOUT;
 
 /**
  * PHP client for ZanKMS. Data is encrypted locally: ZanKMS only generates
- * and unwraps data keys, so plaintext never leaves the caller and payload size
+ * and opens data keys, so plaintext never leaves the caller and payload size
  * is not limited by the API. `encrypt()` and `decrypt()` handle a single value
  * blob; `encryptMany()` and `decryptMany()` batch envelopes (multiple values
  * per data key) into one API call. `generateDataKey()` and `openDataKey()`
@@ -72,6 +73,12 @@ final readonly class ZanKmsClient
      * deepest: response -> results -> result -> public_keys -> key -> fields).
      */
     private const int ANSWER_DEPTH = 6;
+
+    /** Maximum JSON nesting depth for a problem answer, whose error tree has two levels for each level of the request. */
+    private const int PROBLEM_DEPTH = 16;
+
+    /** How many refused fields a failure's cause names at most. */
+    private const int MAX_REFUSED_FIELDS = 3;
 
     /** Field name used when wrapping `encrypt()`'s single value in an envelope. */
     private const string VALUE = 'value';
@@ -104,13 +111,13 @@ final readonly class ZanKmsClient
      * @param AccessTokenSource $tokens Source of bearer credentials for each
      *     call (a refreshed access token for ZanKMS or a static API key).
      * @param DataKeyCache|null $cache Optional in-memory cache for generated
-     *     and unwrapped data keys; null keeps none.
+     *     and opened data keys; null keeps none.
      */
     public function __construct(
         private string $endpoint,
         private AccessTokenSource $tokens,
         private ?DataKeyCache $cache = null,
-        /** Require public destination addresses (default true). Pass `publicAddressesOnly: false` by name for an issuer or endpoint of your own at an internal address. */ private bool $publicAddressesOnly = true,
+        /** Require public destination addresses (default true). Pass `publicAddressesOnly: false` by name only to reach a stand-in for ZanKMS on your own network, for example in a test. */ private bool $publicAddressesOnly = true,
     ) {
         if (!str_starts_with(strtolower($this->endpoint), 'https://')) {
             throw new InvalidArgumentException(
@@ -124,7 +131,7 @@ final readonly class ZanKmsClient
     private function unavailable(string $cause): KmsFailure
     {
         return new KmsFailure(
-            failure: CryptoFailure::UNAVAILABLE,
+            failure: KmsFailureReason::UNAVAILABLE,
             cause: $cause,
         );
     }
@@ -192,7 +199,7 @@ final readonly class ZanKmsClient
                 unpack('n', $ciphertextBlob, 2 + 8)[1],
             );
         if ($cipher === null || $keyCipher === null) {
-            throw new ZanKmsException(failure: CryptoFailure::INVALID);
+            throw new ZanKmsException(failure: KmsFailureReason::INVALID);
         }
         $keyLength =
             Cipher::BLOB_HEADER_BYTES
@@ -200,7 +207,7 @@ final readonly class ZanKmsClient
             + $cipher->keyLength()
             + $keyCipher->tagLength();
         if (strlen($ciphertextBlob) < 2 + $keyLength) {
-            throw new ZanKmsException(failure: CryptoFailure::INVALID);
+            throw new ZanKmsException(failure: KmsFailureReason::INVALID);
         }
         $result = $this->decryptMany([
             new CiphertextEnvelope(
@@ -250,7 +257,7 @@ final readonly class ZanKmsClient
         $algorithm = $result[self::SIGNATURE_ALGORITHM] ?? null;
         if (!is_string($algorithm)) {
             throw new ZanKmsException(
-                failure: CryptoFailure::UNAVAILABLE,
+                failure: KmsFailureReason::UNAVAILABLE,
                 cause: self::NOT_WELL_FORMED,
             );
         }
@@ -259,7 +266,7 @@ final readonly class ZanKmsClient
             $expectedAlgorithm !== null
             && $algorithm !== $expectedAlgorithm;
         if ($unexpected) {
-            throw new ZanKmsException(failure: CryptoFailure::WRONG_ALGORITHM);
+            throw new ZanKmsException(failure: KmsFailureReason::WRONG_ALGORITHM);
         }
         return new Signature(
             signature: $signature,
@@ -337,7 +344,7 @@ final readonly class ZanKmsClient
         $by = $result[self::KEY_VERSION_ID] ?? null;
         if (!is_string($by) || !ctype_digit($by)) {
             throw new ZanKmsException(
-                failure: CryptoFailure::UNAVAILABLE,
+                failure: KmsFailureReason::UNAVAILABLE,
                 cause: self::NOT_WELL_FORMED,
             );
         }
@@ -392,7 +399,7 @@ final readonly class ZanKmsClient
                 && is_bool($active);
             if (!$wellFormed) {
                 throw new ZanKmsException(
-                    failure: CryptoFailure::UNAVAILABLE,
+                    failure: KmsFailureReason::UNAVAILABLE,
                     cause: self::NOT_WELL_FORMED,
                 );
             }
@@ -429,7 +436,7 @@ final readonly class ZanKmsClient
             return $dataKey;
         }
         if (strlen($dataKey) !== $cipher->keyLength()) {
-            return new KmsFailure(failure: CryptoFailure::INVALID);
+            return new KmsFailure(failure: KmsFailureReason::INVALID);
         }
         return new DataKey(
             dataKey: $dataKey,
@@ -438,7 +445,7 @@ final readonly class ZanKmsClient
     }
 
     /**
-     * Unwraps an encrypted data key from `generateDataKey()`, returning it
+     * Opens an encrypted data key from `generateDataKey()`, returning it
      * from the cache or fetching it via one `decrypt` call (and caching it).
      * Returns a KmsFailure if ZanKMS refuses or can't be reached.
      */
@@ -452,7 +459,7 @@ final readonly class ZanKmsClient
     /**
      * Encrypts each envelope's plaintexts locally under its data key: new-row
      * keys are generated in one `generate_data_key` batch call, and existing-row
-     * keys are unwrapped in one `decrypt` batch call (or read from the cache).
+     * keys are opened in one `decrypt` batch call (or read from the cache).
      * Envelopes whose key is refused or mismatched return a KmsFailure.
      *
      * @param list<PlaintextEnvelope> $envelopes
@@ -484,7 +491,7 @@ final readonly class ZanKmsClient
             }
             if (strlen($dataKey) !== $envelope->cipher->keyLength()) {
                 $results[] = new KmsFailure(
-                    failure: CryptoFailure::INVALID,
+                    failure: KmsFailureReason::INVALID,
                 );
                 continue;
             }
@@ -507,7 +514,7 @@ final readonly class ZanKmsClient
     }
 
     /**
-     * Decrypts each envelope's ciphertexts locally after unwrapping all data
+     * Decrypts each envelope's ciphertexts locally after opening all data
      * keys in one `decrypt` batch call (or reading from the cache). Envelopes
      * whose key is refused or whose values fail authentication return a KmsFailure.
      *
@@ -542,7 +549,7 @@ final readonly class ZanKmsClient
                     ) : null;
                 if ($plaintext === null) {
                     $results[] = new KmsFailure(
-                        failure: CryptoFailure::INVALID,
+                        failure: KmsFailureReason::INVALID,
                     );
                     continue 2;
                 }
@@ -556,6 +563,21 @@ final readonly class ZanKmsClient
             );
         }
         return $results;
+    }
+
+    /**
+     * A data key's stored form encrypted again under its key's current
+     * version, in ZanKMS: the data key stays the same, so what it
+     * encrypted is read as before. It needs keys:decrypt and keys:encrypt.
+     */
+    public function reencryptDataKey(string $encryptedDataKey): string|KmsFailure
+    {
+        $result = $this->call(
+            operation: ApiOperation::REENCRYPT,
+            requests: [[self::CIPHERTEXT_BLOB => base64_encode($encryptedDataKey)]],
+            answered: [self::CIPHERTEXT_BLOB],
+        )[0];
+        return $result instanceof KmsFailure ? $result : $result[self::CIPHERTEXT_BLOB];
     }
 
     /**
@@ -602,7 +624,7 @@ final readonly class ZanKmsClient
     }
 
     /**
-     * Unwraps encrypted data keys (deduplicated), keyed by original index,
+     * Opens encrypted data keys (deduplicated), keyed by original index,
      * reading from the cache first and fetching misses in one `decrypt` call.
      *
      * @param array<int, string> $encryptedDataKeys
@@ -706,7 +728,7 @@ final readonly class ZanKmsClient
                 . '/'
                 . $operation->value,
             requestType: CurlRequestType::POST_JSON,
-            postFields: [self::REQUESTS => $requests],
+            fields: [self::REQUESTS => $requests],
             customOptions: [
                 CURLOPT_CONNECTTIMEOUT => 3,
                 CURLOPT_TIMEOUT => 15,
@@ -715,19 +737,25 @@ final readonly class ZanKmsClient
                 'Accept' => 'application/json',
                 'Authorization' => 'Bearer ' . $token,
             ],
-            publicDestinationOnly: $this->publicAddressesOnly,
+            publicAddressesOnly: $this->publicAddressesOnly,
         );
         $status = $response->httpStatusCode;
         if ($status === 401) {
             if ($this->tokens instanceof DroppableAccessTokenSource) {
                 $this->tokens->dropRefused(token: $token);
             }
-            return new KmsFailure(failure: CryptoFailure::UNAUTHORIZED);
+            return new KmsFailure(failure: KmsFailureReason::UNAUTHORIZED);
         }
         // 429 indicates rate or quota exhaustion rather than a bad request, so treat it as retryable.
         $refusedAsSent = $status >= 400 && $status < 500 && $status !== 429;
         if ($refusedAsSent) {
-            return new KmsFailure(failure: CryptoFailure::INVALID_REQUEST);
+            return new KmsFailure(
+                failure: KmsFailureReason::INVALID_REQUEST,
+                cause: self::refusalCause(
+                    status: $status,
+                    body: $response->body,
+                ),
+            );
         }
         if ($status !== 200) {
             return $this->unavailable(
@@ -736,7 +764,7 @@ final readonly class ZanKmsClient
                         ? "no answer, timed out: {$response->errorMessage}"
                         : "no answer: {$response->errorMessage}",
                     // Who refused: the router's limit (rate_limited) or the organization's plan (api_usage_limit_reached, decapsulation_limit_reached).
-                    $status === 429 => '429 ' . self::problemCode(body: $response->body),
+                    $status === 429 => '429 ' . self::problemCode(problem: self::problem(body: $response->body)),
                     default => "status {$status}",
                 },
             );
@@ -756,17 +784,83 @@ final readonly class ZanKmsClient
     }
 
     /**
+     * What a refused call names, for the log: the status, the problem's
+     * code and the first fields it marks, such as
+     * `422 input_invalid requests.0.key_id`. Never a sentence or a value.
+     */
+    private static function refusalCause(int $status, string $body): string
+    {
+        $problem = self::problem(body: $body);
+        $errors = $problem['errors'] ?? null;
+        $fields = self::refusedFields(
+            node: is_array($errors) ? $errors['body'] ?? null : null,
+            path: '',
+            most: self::MAX_REFUSED_FIELDS,
+        );
+        $cause = "{$status} " . self::problemCode(problem: $problem);
+        return $fields === []
+            ? $cause
+            : $cause . ' ' . implode(separator: ', ', array: $fields);
+    }
+
+    /**
+     * The first fields an error tree marks, each by its path in the
+     * request. A node holds `messages` about itself and its failing
+     * `children` by name or position; one whose name has no form a log may
+     * hold is left out with all below it.
+     *
+     * @return list<string>
+     */
+    private static function refusedFields(
+        mixed $node,
+        string $path,
+        int $most,
+    ): array {
+        if (!is_array($node)) {
+            return [];
+        }
+        $fields =
+            $path !== '' && ($node['messages'] ?? []) !== []
+                ? [$path]
+                : [];
+        $children = $node['children'] ?? null;
+        foreach (is_array($children) ? $children : [] as $name => $child) {
+            $left = $most - count($fields);
+            if ($left <= 0) {
+                break;
+            }
+            if (!self::isLoggableCode(code: (string)$name)) {
+                continue;
+            }
+            $below = self::refusedFields(
+                node: $child,
+                path: $path === '' ? (string)$name : "{$path}.{$name}",
+                most: $left,
+            );
+            $fields = [...$fields, ...$below];
+        }
+        return $fields;
+    }
+
+    /** @return array<array-key, mixed>|null */
+    private static function problem(string $body): ?array
+    {
+        return ZanUtils::decodeJsonArray(
+            json: $body,
+            depth: self::PROBLEM_DEPTH,
+        );
+    }
+
+    /**
      * The code a problem answer names, the last part of its `type`
      * (rate_limited, api_usage_limit_reached), for the log; "with no
      * code" when it names none a log may hold.
+     *
+     * @param array<array-key, mixed>|null $problem
      */
-    private static function problemCode(string $body): string
+    private static function problemCode(?array $problem): string
     {
-        $type =
-            ZanUtils::decodeJsonArray(
-                json: $body,
-                depth: self::ANSWER_DEPTH,
-            )['type'] ?? null;
+        $type = $problem['type'] ?? null;
         if (!is_string(value: $type)) {
             return 'with no code';
         }
@@ -774,15 +868,23 @@ final readonly class ZanKmsClient
         $code = $slash === false
             ? $type
             : substr(string: $type, offset: $slash + 1);
-        return preg_match(pattern: '/^[a-z0-9_]{1,64}$/', subject: $code) === 1
+        return self::isLoggableCode(code: $code)
             ? $code
             : 'with no code';
     }
 
+    /** Whether a code an answer names has the form a log may hold. */
+    private static function isLoggableCode(string $code): bool
+    {
+        return preg_match(pattern: '/^[a-z0-9_]{1,64}$/D', subject: $code) === 1;
+    }
+
     /**
      * One result: as answered, its byte fields decoded, when it is OK;
-     * else why not. A result that is neither is treated as ZanKMS being
-     * unavailable. Its other fields are the caller's to check.
+     * else why not. A refusal (400 or 403) for a reason this client doesn't
+     * know keeps that reason as its cause. Any other result that is neither
+     * is treated as ZanKMS being unavailable. Its other fields are the
+     * caller's to check.
      *
      * @param list<string> $answered
      *
@@ -792,14 +894,24 @@ final readonly class ZanKmsClient
     {
         $status = is_array($result) ? $result[self::STATUS] ?? null : null;
         if ($status !== 200) {
-            $refusal = CryptoFailure::ofRefusal(
-                error: is_array($result) ? $result[self::ERROR] ?? null : null,
-            );
-            return $refusal === CryptoFailure::UNAVAILABLE
-                ? $this->unavailable(
-                    cause: 'the item answered ' . (is_int($status) ? "status {$status}" : 'without a status'),
+            $error = is_array($result) ? $result[self::ERROR] ?? null : null;
+            $refusal = KmsFailureReason::ofRefusal(error: $error);
+            if ($refusal !== KmsFailureReason::UNAVAILABLE) {
+                return new KmsFailure(failure: $refusal);
+            }
+            $unknownReason =
+                ($status === 400 || $status === 403)
+                && is_string($error)
+                && KmsFailureReason::tryFrom($error) === null
+                && self::isLoggableCode(code: $error);
+            return $unknownReason
+                ? new KmsFailure(
+                    failure: KmsFailureReason::UNKNOWN_REASON,
+                    cause: $error,
                 )
-                : new KmsFailure(failure: $refusal);
+                : $this->unavailable(
+                    cause: 'the item answered ' . (is_int($status) ? "status {$status}" : 'without a status'),
+                );
         }
         $decoded = $result;
         foreach ($answered as $field) {

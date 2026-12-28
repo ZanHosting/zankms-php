@@ -9,8 +9,11 @@ use function is_string;
 /**
  * Failure codes returned by ZanKMS or raised by the client. Cases matching API
  * error responses use the API's wire values.
+ *
+ * Cases can be added in any version, so a `match` over them needs a
+ * `default`.
  */
-enum CryptoFailure: string
+enum KmsFailureReason: string
 {
     /** Tampered or malformed blob, or decryption failed with the supplied context. */
     case INVALID = 'invalid';
@@ -32,15 +35,25 @@ enum CryptoFailure: string
     case BILLING_UNAVAILABLE = 'billing_unavailable';
     /**
      * Request payload was rejected (for example, omitting a key ID on a
-     * multi-organization token, or exceeding request size limits).
+     * multi-organization token, or exceeding request size limits). The
+     * failure's `cause` names the fields ZanKMS refused.
      */
     case INVALID_REQUEST = 'invalid_request';
     /** Request credential was rejected. */
     case UNAUTHORIZED = 'unauthorized';
     /** ZanKMS is unreachable, could not unlock the key, or rate-limited the call (HTTP 429); retry later. */
     case UNAVAILABLE = 'unavailable';
+    /**
+     * ZanKMS refused with a reason this version of the client doesn't know.
+     * The failure's `cause` holds the value as it came.
+     */
+    case UNKNOWN_REASON = 'unknown_reason';
 
-    /** Maps an API error string to its CryptoFailure case, defaulting to UNAVAILABLE if unknown. */
+    /**
+     * Maps an API error string to its case, defaulting to UNAVAILABLE.
+     *
+     * @internal
+     */
     public static function ofRefusal(mixed $error): self
     {
         $failure = is_string($error) ? self::tryFrom($error) : null;
@@ -53,8 +66,12 @@ enum CryptoFailure: string
     }
 
     /**
-     * Returns true if the caller must fix data or configuration before
-     * retrying; false for key state or transient service issues.
+     * True when the caller has to change the request. False says nothing about
+     * trying again: only UNAVAILABLE and BILLING_UNAVAILABLE may work later by
+     * themselves, and for UNKNOWN_REASON the failure's `cause` says what was
+     * refused. After UNAUTHORIZED the client doesn't repeat the call: it tells a
+     * DroppableAccessTokenSource which token was refused, so a later call can
+     * succeed with a new one, and any other source may return the same one.
      */
     public function isCallerMistake(): bool
     {
@@ -72,6 +89,7 @@ enum CryptoFailure: string
             self::BILLING_UNAVAILABLE,
             self::UNAUTHORIZED,
             self::UNAVAILABLE,
+            self::UNKNOWN_REASON,
                 => false,
         };
     }
