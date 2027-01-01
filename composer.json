@@ -18,6 +18,9 @@
     "zanhosting/zancurl": "self.version",
     "zanhosting/zanutils": "self.version"
   },
+  "require-dev": {
+    "zanhosting/zanauth": "self.version"
+  },
   "autoload": {
     "psr-4": {
       "ZanHosting\\ZanKms\\": ""

@@ -66,41 +66,29 @@ To reuse opened data keys, pass a `DataKeyCache` as `cache`. Keep it in memory o
 
 ### Using short-lived access tokens
 
-`ZanKmsClient` sends whatever its `AccessTokenSource` (from `zanhosting/zancurl`) returns as the bearer credential, or reports a failure when it returns `null`. The static key above works as it is. To send access tokens that expire and are replaced automatically instead, add a client secret on the machine's page in ZanKMS, install ZanAuth's PHP SDK (`composer require zanhosting/zanauth`), and wrap it in a small adapter:
+`ZanKmsClient` sends whatever its `AccessTokenSource` (from `zanhosting/zancurl`) returns as the bearer credential, or reports a failure when it returns `null`. The static key above works as it is. To send access tokens that expire and are replaced automatically instead, add a client secret on the machine's page in ZanKMS and install ZanAuth's PHP client (`composer require zanhosting/zanauth`). Its `ZanAuthMachineClient` is an `AccessTokenSource` itself:
 
 ```php
-use ZanHosting\ZanCurl\_interface\AccessTokenSource;
+use ZanHosting\ZanAuth\machine\M2mClientCredential;
+use ZanHosting\ZanAuth\ZanAuthMachineClient;
+use ZanHosting\ZanJwt\ZanJwt;
 use ZanHosting\ZanKms\ZanKmsClient;
-
-final readonly class ZanKmsTokens implements AccessTokenSource
-{
-    public function __construct(
-        private \ZanAuth\Client $zanAuth,
-    ) {}
-
-    public function accessToken(): ?string
-    {
-        try {
-            return $this->zanAuth->machine->token(resource: 'https://zankms.com')->token;
-        } catch (\ZanAuth\ZanAuthError) {
-            return null; // ZanKmsClient will report a missing machine token
-        }
-    }
-}
 
 $kms = new ZanKmsClient(
     endpoint: 'https://zankms.com',
-    tokens: new ZanKmsTokens(
-        zanAuth: new \ZanAuth\Client(
-            'https://zankms.zanauth.com',
-            (string)getenv('ZANKMS_CLIENT_ID'),
-            (string)getenv('ZANKMS_CLIENT_SECRET'),
+    tokens: new ZanAuthMachineClient(
+        jwt: new ZanJwt(),
+        issuer: 'https://zankms.zanauth.com',
+        resource: 'https://zankms.com',
+        credential: M2mClientCredential::clientSecret(
+            clientId: (string)getenv('ZANKMS_CLIENT_ID'),
+            secret: (string)getenv('ZANKMS_CLIENT_SECRET'),
         ),
     ),
 );
 ```
 
-Both addresses are the same for every customer. Only the client ID and secret are yours, and they belong in your environment or secret store. Because the SDK caches the token until shortly before it expires, calling `accessToken()` on every request is safe. PHP web apps normally keep nothing in memory between requests, so pass the SDK a persistent cache, such as its `\ZanAuth\FileCache`, to reuse tokens across requests.
+Both addresses are the same for every customer. Only the client ID and secret are yours, and they belong in your environment or secret store. The client caches the token until shortly before it expires, so nothing needs to be kept between requests by your app. It uses APCu when your server has it and a file cache otherwise; pass `cache` to use Redis or Memcached. When ZanKMS refuses a token that hasn't expired, the next call gets a new one.
 
 ### Encrypting and decrypting batched envelopes
 
